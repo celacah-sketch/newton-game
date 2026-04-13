@@ -1,0 +1,338 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Newton Academy: Space Rescue</title>
+    <style>
+        :root { --blue: #00d2ff; --red: #ff416c; --green: #00ff88; --dark: #050a14; --gray: #aaa; --orange: #ff9f43; }
+        body, html { margin: 0; padding: 0; overflow: hidden; background: var(--dark); font-family: 'Segoe UI', sans-serif; color: white; touch-action: none; width: 100%; height: 100%; }
+        canvas { display: block; background: #000; }
+        
+        #ui-layer { 
+            position: absolute; top: 0; left: 0; width: 100%; height: 100%; 
+            pointer-events: none; display: flex; justify-content: center; align-items: center; 
+        }
+        
+        .overlay { 
+            background: rgba(10, 20, 40, 0.95); padding: 25px; border-radius: 20px; 
+            border: 3px solid var(--blue); text-align: center; max-width: 85%; 
+            pointer-events: auto; box-shadow: 0 0 30px rgba(0, 210, 255, 0.4); 
+            z-index: 100; color: white;
+        }
+
+        .hud { 
+            position: absolute; top: 20px; left: 20px; font-family: monospace; 
+            font-size: 1.1rem; background: rgba(0,0,0,0.8); padding: 15px; 
+            border-radius: 10px; border: 1px solid var(--blue); pointer-events: none; 
+            display: none; color: white;
+        }
+
+        input {
+            background: rgba(255,255,255,0.1); border: 2px solid var(--blue);
+            color: white; padding: 10px; font-size: 1.2rem; border-radius: 10px;
+            width: 140px; text-align: center; margin: 15px 0; outline: none;
+        }
+
+        button { 
+            background: var(--blue); color: black; border: none; padding: 15px 40px; 
+            font-weight: bold; font-size: 1.1rem; border-radius: 50px; cursor: pointer; 
+            margin-top: 20px; text-transform: uppercase; display: inline-block;
+        }
+
+        h2 { color: var(--blue); margin: 0 0 15px 0; font-size: 1.5rem; }
+        p { line-height: 1.4; font-size: 1.1rem; margin: 10px 0; }
+        .formula { background: rgba(255,255,255,0.1); padding: 10px; border-radius: 5px; margin: 10px 0; display: inline-block; border: 1px dashed var(--blue); font-style: italic; }
+        b { color: var(--blue); }
+    </style>
+</head>
+<body>
+
+<canvas id="gameCanvas"></canvas>
+<div id="ui-layer">
+    <div id="hud" class="hud"></div>
+    <div id="message-box" class="overlay">
+        <h2 id="msg-title">CARGANDO...</h2>
+        <div id="msg-body"></div>
+        <div id="input-container" style="display:none;">
+            <input type="number" id="math-answer" placeholder="Resultado...">
+        </div>
+        <button id="msg-btn" onclick="handleButtonClick()">INICIAR</button>
+    </div>
+</div>
+
+<script>
+/** CONFIGURACIÓN INICIAL **/
+const canvas = document.getElementById('gameCanvas');
+const ctx = canvas.getContext('2d');
+const msgBox = document.getElementById('message-box');
+const msgTitle = document.getElementById('msg-title');
+const msgBody = document.getElementById('msg-body');
+const hud = document.getElementById('hud');
+const inputDiv = document.getElementById('input-container');
+const mathInput = document.getElementById('math-answer');
+
+let currentLevel = 1;
+let subLevel = 'A'; 
+let subStep = "START"; 
+let objects = [];
+let astronaut = { x: 100, y: 100, vx: 0, vy: 0, r: 20, angle: 0 };
+let platform = { x: 0, y: 0, w: 25, h: 120, dir: 1 };
+let particles = [];
+let inputStart = { x: 0, y: 0, active: false };
+let currentInput = { x: 0, y: 0 };
+let selectedObject = null;
+let targetValue = 0;
+let gameTime = 0;
+
+const SHAPES = {
+    ship: new Path2D("M0,-20 C5,-20 10,-10 10,0 L10,10 C10,15 5,20 0,20 C-5,20 -10,15 -10,10 L-10,0 C-10,-10 -5,-20 0,-20 Z M0,-10 C-3,-10 -5,-7 -5,-4 C-5,-1 -3,2 0,2 C3,2 5,-1 5,-4 C5,-7 3,-10 0,-10 Z M-8,15 L-5,25 L5,25 L8,15 Z"),
+    reactor: new Path2D("M0,-20 L17.32,-10 L17.32,10 L0,20 L-17.32,10 L-17.32,-10 Z M0,-15 L13,-7.5 L13,7.5 L0,15 L-13,7.5 L-13,-7.5 Z"),
+    trash: [
+        new Path2D("M-10,-10 L10,-5 L15,10 L0,15 L-15,5 Z"),
+        new Path2D("M0,-15 L12,0 L0,15 L-12,0 Z"),
+        new Path2D("M-10,-10 H10 V10 H-10 Z M-5,-5 V5 M5,-5 V5 M-5,0 H5")
+    ],
+    asteroid: new Path2D("M-15,-10 C-10,-20 10,-20 15,-10 C25,0 15,20 0,25 C-15,20 -25,10 -15,-10 Z M-8,-5 A 3 3 0 1 0 -8,-5.1 Z M5,8 A 4 4 0 1 0 5,7.9 Z M-10,12 A 2 2 0 1 0 -10,11.9 Z")
+};
+
+const LEVELS = {
+    1: { title: "NIVEL 1: LA 1ª LEY (INERCIA)", start: "<p>⚠️ <b>EMERGENCIA:</b> Los núcleos de energía se mueven solos por la Inercia. <br><br><b>REGLAS:</b> Toca sobre ellos para frenarlos. Si rebotan más de 5 veces contra las paredes, explotarán. ¡Chocan entre ellos!</p>", success: "<p>✅ <b>¡LOGRADO!</b> Has aplicado una fuerza externa para romper la Inercia. <br><br>Newton dice: <i>'Todo cuerpo persevera en su estado de movimiento a menos que una fuerza actúe sobre él'</i>.</p>", btn: "PASAR AL NIVEL 2" },
+    2: { title: "NIVEL 2: INERCIA EN REPOSO", start: "<p>🧹 <b>LIMPIEZA:</b> Estos objetos están en reposo. No se moverán hasta que les des un impulso.<br><br><b>REGLAS:</b> Arrastra desde el objeto hacia atrás y suelta para lanzarlos a la zona verde de la derecha.</p>", success: "<p>✅ <b>¡OBJETIVO ALCANZADO!</b><br><br>Acabas de demostrar la otra cara de la <b>1ª Ley de Newton</b>: un objeto en reposo permanecerá en reposo para siempre a menos que una fuerza neta (tu impulso) actúe sobre él.<br><br>En el espacio, como no hay aire que frene los objetos (fricción), una vez que los has movido, seguirán viajando en línea recta infinitamente. ¡La inercia es la resistencia al cambio!</p>", btn: "IR A DINÁMICA (NIVEL 3)" },
+    3: { title: "NIVEL 3: LA 2ª LEY (DINÁMICA)", successA: "<p>✅ <b>SISTEMA CALIBRADO</b><br><br>Has aplicado la fuerza exacta para mover la masa de 200kg. Como dicta la <b>2ª Ley</b>, al aplicar una fuerza neta sobre el objeto, este ha experimentado una aceleración proporcional. ¡Cálculo dinámico perfecto!</p>", successB: "<p>✅ <b>CÁLCULO DE COMBUSTIÓN ACEPTADO</b><br><br>Protocolo de motores verificado. La fuerza aplicada coincide con los parámetros de masa y aceleración requeridos. ¡Directo al grano!</p>", successC: "<p>✅ <b>ANÁLISIS DE CARGA FINALIZADO</b><br><br>Escaneo completo del contenedor. Mediante la relación F/a se ha identificado una masa compatible con los registros de carga. ¡La dinámica no miente!</p>" },
+    4: { title: "NIVEL 4: 3ª LEY (ACCIÓN Y REACCIÓN)", start: "<p>🚀 <b>ESCAPE:</b> No tienes suelo donde apoyarte. <br><br><b>REGLAS:</b> Haz clic para disparar gas. El gas irá hacia donde toques (Acción) y tú irás al revés (Reacción). ¡Esquiva asteroides!</p>", success: "<p>✅ <b>¡ESQUIVADOS!</b><br><br>Has usado la 3ª Ley para moverte: al empujar el gas hacia un lado, el gas te empuja a ti con la misma fuerza hacia el contrario.</p>", btn: "MISIÓN FINAL (NIVEL 5)" },
+    5: { title: "NIVEL 5: ATERRIZAJE POR REACCIÓN", start: "<p>🛸 <b>FASE FINAL:</b> Debes aterrizar sobre la plataforma móvil a la derecha.<br><br><b>REGLAS:</b> Haz clic para expulsar gas. Recuerda: para ir a la derecha, dispara hacia la izquierda. Para frenar, dispara hacia adelante.<br><br>¡La precisión es clave!</p>", success: "<p>🎉 <b>¡ATERRIZAJE ÉXITOSO!</b><br><br>Has usado la 3ª ley para frenar tu inercia y aterrizar con seguridad. ¡Pero espera, hay un último obstáculo!</p>", btn: "EXTRA: CARGA DE RECURSOS" },
+    6: { title: "NIVEL 6: ACCIÓN Y REACCIÓN EN CADENA", start: "<p>📦 <b>LOGÍSTICA:</b> Lleva el contenedor a la zona verde.<br><br>⚠️ <b>ACCIÓN Y REACCIÓN:</b> Según la 3ª Ley, al empujar la caja, ella te empujará a ti con la misma fuerza. Si tocas la <b>zona roja de la izquierda</b> por el rebote, perderás el control.</p>", success: "<p>🏆 <b>¡MISIÓN CUMPLIDA!</b><br><br>Has dominado todas las leyes de la física espacial. ¡Eres un experto de la Newton Academy!</p>", btn: "REINICIAR JUEGO" }
+};
+
+function resize() { canvas.width = window.innerWidth; canvas.height = window.innerHeight; }
+
+function initLevel(lvl) {
+    currentLevel = lvl; subStep = "START"; objects = []; particles = []; hud.style.display = "none"; inputDiv.style.display = "none"; mathInput.value = "";
+    if(lvl === 1) {
+        objects = [{ x: 200, y: 200, vx: 4, vy: 3, r: 25, bounces: 0, type: 'core' }, { x: 400, y: 300, vx: -3, vy: 4, r: 25, bounces: 0, type: 'core' }, { x: 300, y: 500, vx: 2, vy: -5, r: 25, bounces: 0, type: 'core' }];
+        showOverlay(LEVELS[1].title, LEVELS[1].start, "EMPEZAR");
+    } else if(lvl === 2) {
+        for(let i=0; i<3; i++) objects.push({ x: 150, y: canvas.height/2 - 100 + i*100, vx: 0, vy: 0, r: 25, type: 'trash', mass: 10, shapeIdx: i, inGoal: false });
+        showOverlay(LEVELS[2].title, LEVELS[2].start, "EMPEZAR");
+    } else if(lvl === 3) { initSubLevel3(); } 
+    else if(lvl === 4) {
+        astronaut = { x: 100, y: canvas.height/2, vx: 0, vy: 0, r: 18, angle: 0 };
+        for(let i=0; i<8; i++) objects.push({ x: 300+Math.random()*(canvas.width-450), y: Math.random()*canvas.height, r: 25 + Math.random()*10, type: 'asteroid', angle: Math.random()*Math.PI*2, rotV: (Math.random()-0.5)*0.02 });
+        showOverlay(LEVELS[4].title, LEVELS[4].start, "EMPEZAR");
+    } else if(lvl === 5) {
+        astronaut = { x: 100, y: canvas.height/2, vx: 0, vy: 0, r: 18, angle: 0 };
+        platform = { x: canvas.width - 60, y: canvas.height/2 - 60, w: 25, h: 120, dir: 1 };
+        showOverlay(LEVELS[5].title, LEVELS[5].start, "INICIAR MANIOBRA");
+    } else if(lvl === 6) {
+        astronaut = { x: 150, y: canvas.height/2, vx: 0, vy: 0, r: 18, angle: 0 };
+        objects.push({ x: 400, y: canvas.height/2, vx: 0, vy: 0, r: 30, type: 'crate', inGoal: false });
+        showOverlay(LEVELS[6].title, LEVELS[6].start, "EMPEZAR CARGA");
+    }
+}
+
+function initSubLevel3() {
+    objects = []; let mass = (subLevel === 'A') ? 200 : (subLevel === 'B' ? 500 : '?');
+    objects.push({ x: 150, y: canvas.height/2, vx: 0, vy: 0, r: 35, type: 'calib', mass: mass, inGoal: false });
+    
+    if(subLevel === 'A') { 
+        hud.style.display = "block"; 
+        updateHUD(0, 200); 
+        showOverlay("NIVEL 3A: PRUEBA DE SENSORES", 
+            "<p>Tras el caos anterior, los motores han perdido la calibración. La <b>2ª Ley de Newton</b> establece que la aceleración de un objeto es directamente proporcional a la fuerza neta que actúa sobre él e inversamente proporcional a su masa.<br><br><b>MISIÓN:</b> Ajusta la potencia de empuje hasta que el sensor detecte una aceleración exacta de <b>2.50 m/s²</b>.</p><div class='formula'>F = m · a</div>", 
+            "CALIBRAR AHORA"); 
+    }
+    else if(subLevel === 'B') { 
+        let m = 500, a = 2; targetValue = m * a; 
+        inputDiv.style.display = "block"; 
+        showOverlay("NIVEL 3B: CÁLCULO DE COMBUSTIÓN", 
+            `<p>La computadora de a bordo se ha reiniciado. Necesitamos mover un contenedor de <b>${m}kg</b> a una aceleración de <b>${a}m/s²</b> para esquivar la basura espacial.<br><br>Newton nos enseña: Si conoces la masa y la aceleración, puedes predecir la Fuerza necesaria.<br><br>¿Cuántos Newtons (N) de fuerza debemos programar?</p>`, 
+            "ENVIAR CÁLCULO"); 
+    }
+    else if(subLevel === 'C') { 
+        let f = 1200, a = 4; targetValue = f / a; 
+        inputDiv.style.display = "block"; 
+        showOverlay("NIVEL 3C: IDENTIFICACIÓN DE CARGA", 
+            `<p>Hemos rescatado un contenedor desconocido. Los motores aplican <b>${f}N</b> de fuerza y el radar indica que el objeto acelera a <b>${a}m/s²</b>.<br><br>Dinámica Pura: Despejando la ley de Newton, podemos saber cuánta materia hay en su interior.<br><br>¿Cuál es la Masa (kg) del contenedor?</p>`, 
+            "IDENTIFICAR CARGA"); 
+    }
+}
+
+function showOverlay(title, body, btnText) { msgTitle.innerHTML = title; msgBody.innerHTML = body; document.getElementById('msg-btn').innerText = btnText; msgBox.style.display = "block"; }
+
+function handleButtonClick() {
+    if(subStep === "START") {
+        if(currentLevel === 3 && subLevel !== 'A') {
+            if(parseFloat(mathInput.value) === targetValue) { msgBox.style.display = "none"; subStep = "PLAYING"; objects[0].vx = 10; }
+            else alert("ERROR: Parámetros incorrectos.");
+        } else { msgBox.style.display = "none"; subStep = "PLAYING"; }
+    } else if(subStep === "SUCCESS") {
+        if(currentLevel === 3) { if(subLevel === 'A') { subLevel = 'B'; initLevel(3); } else if(subLevel === 'B') { subLevel = 'C'; initLevel(3); } else { subLevel = 'A'; initLevel(4); } }
+        else if(currentLevel === 4) initLevel(5); 
+        else if(currentLevel === 5) initLevel(6);
+        else initLevel(currentLevel < 6 ? currentLevel + 1 : 1);
+    } else if(subStep === "ERROR") initLevel(currentLevel);
+}
+
+function update() {
+    gameTime++; if(subStep !== "PLAYING") return;
+    if(currentLevel === 1) {
+        let allStopped = true;
+        objects.forEach((obj, i) => {
+            obj.x += obj.vx; obj.y += obj.vy;
+            if(obj.x < obj.r || obj.x > canvas.width - obj.r) { obj.vx *= -1; obj.bounces++; }
+            if(obj.y < obj.r || obj.y > canvas.height - obj.r) { obj.vy *= -1; obj.bounces++; }
+            for(let j = i+1; j < objects.length; j++) { if(Math.hypot(obj.x-objects[j].x, obj.y-objects[j].y) < obj.r*2) { let tx=obj.vx; obj.vx=objects[j].vx; objects[j].vx=tx; let ty=obj.vy; obj.vy=objects[j].vy; objects[j].vy=ty; } }
+            if(obj.bounces > 5) triggerFail("¡NÚCLEO INESTABLE!"); if(Math.abs(obj.vx) > 0.2) allStopped = false;
+        });
+        if(allStopped) triggerWin(LEVELS[1].success, LEVELS[1].btn);
+    }
+    if(currentLevel === 2 || currentLevel === 3) {
+        let allCleared = true;
+        objects.forEach(obj => {
+            obj.x += obj.vx; obj.y += obj.vy;
+            if(currentLevel === 2 && obj.vx !== 0) { if(obj.x < obj.r || obj.y < obj.r || obj.y > canvas.height - obj.r) triggerFail("Trayectoria fallida."); }
+            if(obj.x > canvas.width - 80) { obj.inGoal = true; obj.vx = 0; obj.vy = 0; } else if(!obj.inGoal) allCleared = false;
+        });
+        if(allCleared && objects.length > 0) { triggerWin(currentLevel === 2 ? LEVELS[2].success : LEVELS[3].successA, (currentLevel===3 && subLevel!=='C') ? "SIGUIENTE" : (currentLevel===2?LEVELS[2].btn:"NIVEL 4")); }
+    }
+    if(currentLevel >= 4) {
+        astronaut.x += astronaut.vx; astronaut.y += astronaut.vy;
+        
+        // ZONA IZQUIERDA NIVEL 6: REINICIO SI TOCA LA FRANJA ROJA
+        if(currentLevel === 6 && astronaut.x < astronaut.r + 20) {
+            triggerFail("¡FALLO DINÁMICO! El rebote te ha lanzado contra la zona energética izquierda.");
+            return;
+        } else if(astronaut.x < astronaut.r) { 
+            astronaut.x = astronaut.r; astronaut.vx *= -0.5; 
+        }
+
+        if(astronaut.x > canvas.width - astronaut.r) { astronaut.x = canvas.width - astronaut.r; astronaut.vx *= -0.5; }
+        if(astronaut.y < astronaut.r) { astronaut.y = astronaut.r; astronaut.vy *= -0.6; }
+        if(astronaut.y > canvas.height - astronaut.r) { astronaut.y = canvas.height - astronaut.r; astronaut.vy *= -0.6; }
+
+        if(currentLevel === 4) { objects.forEach(ast => { ast.angle += ast.rotV; if(Math.hypot(astronaut.x-ast.x, astronaut.y-ast.y) < astronaut.r+ast.r*0.8) triggerFail("¡Impacto!"); }); if(astronaut.x > canvas.width-60) triggerWin(LEVELS[4].success, LEVELS[4].btn); }
+        else if(currentLevel === 5) {
+            platform.y += 3 * platform.dir; if(platform.y < 20 || platform.y > canvas.height - platform.h - 20) platform.dir *= -1;
+            particles.forEach((p, i) => { p.x += p.vx; p.y += p.vy; p.life--; if(p.life <= 0) particles.splice(i, 1); });
+            if(astronaut.x + astronaut.r > platform.x && astronaut.x - astronaut.r < platform.x + platform.w && astronaut.y > platform.y && astronaut.y < platform.y + platform.h) {
+                 if(Math.abs(astronaut.vx) < 3 && Math.abs(astronaut.vy) < 3) triggerWin(LEVELS[5].success, LEVELS[5].btn); 
+                 else { astronaut.vx *= -0.8; astronaut.x = platform.x - astronaut.r - 2; }
+            }
+        } else if(currentLevel === 6) {
+            particles.forEach((p, i) => { p.x += p.vx; p.y += p.vy; p.life--; if(p.life <= 0) particles.splice(i, 1); });
+            objects.forEach(obj => {
+                obj.x += obj.vx; obj.y += obj.vy;
+                if(obj.y < obj.r || obj.y > canvas.height - obj.r) obj.vy *= -0.8; 
+                if(obj.x < obj.r) { obj.x = obj.r; obj.vx *= -0.5; }
+                
+                let dist = Math.hypot(astronaut.x - obj.x, astronaut.y - obj.y);
+                if(dist < astronaut.r + obj.r) {
+                    let angle = Math.atan2(obj.y - astronaut.y, obj.x - astronaut.x);
+                    // 3ª LEY: EL ASTRONAUTA REBOTA CON LA MISMA FUERZA
+                    let pushForce = 2.5;
+                    obj.vx += Math.cos(angle) * pushForce; 
+                    obj.vy += Math.sin(angle) * pushForce;
+                    astronaut.vx -= Math.cos(angle) * pushForce; // Acción y Reacción
+                    astronaut.vy -= Math.sin(angle) * pushForce;
+                    // Ajuste de posición para evitar bloqueos
+                    astronaut.x -= Math.cos(angle) * 5;
+                    astronaut.y -= Math.sin(angle) * 5;
+                }
+                if(obj.x > canvas.width - 80) triggerWin(LEVELS[6].success, LEVELS[6].btn);
+            });
+        }
+    }
+}
+
+function triggerWin(msg, btn) { subStep = "SUCCESS"; showOverlay("¡MISIÓN COMPLETADA!", msg, btn); }
+function triggerFail(txt) { subStep = "ERROR"; showOverlay("AVISO DEL SISTEMA", txt, "REINTENTAR"); }
+
+function drawObject(obj) {
+    ctx.save(); ctx.translate(obj.x, obj.y); ctx.scale(obj.r / 20, obj.r / 20);
+    if(obj.type === 'core') {
+        let pulse = Math.sin(gameTime * 0.1) * 2;
+        ctx.beginPath(); ctx.arc(0, 0, 15 + pulse, 0, Math.PI*2); ctx.fillStyle = "rgba(0, 210, 255, 0.3)"; ctx.fill();
+        ctx.beginPath(); ctx.arc(0, 0, 8, 0, Math.PI*2); ctx.fillStyle = "white"; ctx.fill();
+        ctx.rotate(gameTime * 0.05); ctx.beginPath(); ctx.ellipse(0, 0, 25, 8, 0, 0, Math.PI*2); ctx.strokeStyle = "rgba(255,255,255,0.8)"; ctx.lineWidth = 2; ctx.stroke();
+    } 
+    else if(obj.type === 'trash') { ctx.fillStyle = "#777"; ctx.strokeStyle = "#999"; ctx.lineWidth = 2; ctx.fill(SHAPES.trash[obj.shapeIdx]); ctx.stroke(SHAPES.trash[obj.shapeIdx]); ctx.fillStyle = "rgba(139, 69, 19, 0.4)"; ctx.fill(SHAPES.trash[obj.shapeIdx]); }
+    else if(obj.type === 'calib') { ctx.fillStyle = "#333"; ctx.fill(SHAPES.reactor); ctx.strokeStyle = "#00ff88"; ctx.lineWidth = 2; ctx.stroke(SHAPES.reactor); let pulse = Math.sin(gameTime * 0.05) * 0.2 + 0.8; ctx.fillStyle = `rgba(0, 255, 136, ${pulse})`; ctx.beginPath(); ctx.moveTo(0, -15); ctx.lineTo(13, -7.5); ctx.lineTo(13, 7.5); ctx.lineTo(0, 15); ctx.lineTo(-13, 7.5); ctx.lineTo(-13, -7.5); ctx.closePath(); ctx.fill(); }
+    else if(obj.type === 'asteroid') { ctx.rotate(obj.angle); ctx.fillStyle = "#555"; ctx.strokeStyle = "#333"; ctx.lineWidth = 2; ctx.fill(SHAPES.asteroid); ctx.stroke(SHAPES.asteroid); }
+    else if(obj.type === 'crate') { 
+        ctx.fillStyle = "#d35400"; ctx.fillRect(-20, -20, 40, 40);
+        ctx.strokeStyle = "#a04000"; ctx.lineWidth = 3; ctx.strokeRect(-20, -20, 40, 40);
+        ctx.beginPath(); ctx.moveTo(-20,-20); ctx.lineTo(20,20); ctx.moveTo(20,-20); ctx.lineTo(-20,20); ctx.stroke();
+    }
+    ctx.restore();
+}
+
+function drawAstronaut(ast) {
+    ctx.save(); ctx.translate(ast.x, ast.y); ctx.rotate((ast.vx === 0 && ast.vy === 0) ? ast.angle : Math.atan2(ast.vy, ast.vx) + Math.PI/2); ctx.scale(ast.r / 20, ast.r / 20);
+    ctx.fillStyle = "#eee"; ctx.fill(SHAPES.ship); ctx.strokeStyle = "#333"; ctx.lineWidth = 2; ctx.stroke(SHAPES.ship);
+    ctx.fillStyle = "#00d2ff"; ctx.beginPath(); ctx.arc(0, -4, 5, 0, Math.PI*2); ctx.fill(); ctx.fillStyle = "#ff416c"; ctx.fillRect(-8, 15, 3, 5); ctx.fillRect(5, 15, 3, 5);
+    ctx.restore();
+}
+
+function draw() {
+    ctx.fillStyle = "#050a14"; ctx.fillRect(0, 0, canvas.width, canvas.height);
+    if((currentLevel >= 2 && currentLevel < 5) || currentLevel === 6) { ctx.fillStyle = "rgba(0, 255, 136, 0.1)"; ctx.fillRect(canvas.width - 80, 0, 80, canvas.height); ctx.strokeStyle = "#00ff88"; ctx.lineWidth = 2; ctx.strokeRect(canvas.width - 80, 0, 80, canvas.height); }
+    
+    // DIBUJAR FRANJA ROJA DE PELIGRO EN NIVEL 6
+    if(currentLevel === 6) {
+        ctx.fillStyle = "rgba(255, 65, 108, 0.2)";
+        ctx.fillRect(0, 0, 20, canvas.height);
+        ctx.strokeStyle = "#ff416c";
+        ctx.lineWidth = 2;
+        ctx.strokeRect(0, 0, 20, canvas.height);
+    }
+
+    objects.forEach(obj => {
+        drawObject(obj);
+        if(obj.type === 'core') { ctx.fillStyle = "#ff416c"; ctx.textAlign = "center"; ctx.font = "bold 16px monospace"; ctx.fillText("R:" + obj.bounces, obj.x, obj.y + 5); }
+        if(currentLevel === 3) { ctx.fillStyle = "white"; ctx.font = "14px monospace"; ctx.textAlign = "center"; ctx.fillText(obj.mass + (subLevel === 'C' && obj.mass === '?' ? "" : " kg"), obj.x, obj.y - obj.r - 15); }
+    });
+    if(currentLevel === 5) {
+        ctx.fillStyle = "#444"; ctx.fillRect(platform.x, platform.y, platform.w, platform.h); ctx.strokeStyle = "#666"; ctx.strokeRect(platform.x, platform.y, platform.w, platform.h);
+    }
+    if(currentLevel >= 4) {
+        particles.forEach(p => { ctx.fillStyle = `rgba(255, 160, 0, ${p.life/20})`; ctx.beginPath(); ctx.arc(p.x, p.y, 3 * p.life/20, 0, Math.PI*2); ctx.fill(); });
+        drawAstronaut(astronaut);
+    }
+    if(inputStart.active && subStep === "PLAYING" && (currentLevel === 2 || (currentLevel === 3 && subLevel === 'A'))) { ctx.beginPath(); ctx.moveTo(inputStart.x, inputStart.y); ctx.lineTo(currentInput.x, currentInput.y); ctx.strokeStyle = "white"; ctx.setLineDash([5,5]); ctx.stroke(); ctx.setLineDash([]); }
+    update(); requestAnimationFrame(draw);
+}
+
+function getPos(e) { let t = e.touches ? e.touches[0] : e; return { x: t.clientX, y: t.clientY }; }
+function updateHUD(f, m) { let a = (f/m).toFixed(2); hud.innerHTML = `OBJETIVO: 2.50 m/s² | MASA: ${m} kg<br>FUERZA: ${f.toFixed(0)} N | ACEL: <span style="color:${Math.abs(a-2.5)<0.3?'#0f8':'#f44'}">${a}</span>`; }
+
+function start(e) { 
+    if(subStep!=="PLAYING") return; let p=getPos(e); inputStart={x:p.x,y:p.y,active:true}; currentInput={x:p.x,y:p.y};
+    if(currentLevel===2 || (currentLevel===3 && subLevel==='A')) { selectedObject = objects.find(o => Math.hypot(p.x-o.x, p.y-o.y) < o.r + 20); }
+    if(currentLevel >= 4) {
+        let dx = p.x - astronaut.x, dy = p.y - astronaut.y, d = Math.hypot(dx, dy); if(d < 1) return;
+        astronaut.vx -= (dx/d) * 2.2; astronaut.vy -= (dy/d) * 2.2; astronaut.angle = Math.atan2(dy, dx) + Math.PI/2;
+        for(let i=0; i<12; i++) particles.push({ x: astronaut.x + (dx/d)*20, y: astronaut.y + (dy/d)*20, vx: (dx/d)*6 + (Math.random()-0.5)*3, vy: (dy/d)*6 + (Math.random()-0.5)*3, life: 15 + Math.random()*10 });
+    }
+}
+function move(e) { if(!inputStart.active) return; let p=getPos(e); currentInput={x:p.x,y:p.y}; if(currentLevel===3 && subLevel==='A' && selectedObject) updateHUD(Math.hypot(inputStart.x-p.x, inputStart.y-p.y)*(selectedObject.mass*0.035), selectedObject.mass); }
+function end(e) {
+    if(!inputStart.active) return; let p=currentInput;
+    if(currentLevel===1) objects.forEach(obj => { if(Math.hypot(p.x-obj.x, p.y-obj.y) < obj.r + 40) { obj.vx*=0.1; obj.vy*=0.1; } });
+    else if(selectedObject && (currentLevel===2 || (currentLevel===3 && subLevel === 'A'))) {
+        let dx = inputStart.x-p.x, dy = inputStart.y-p.y, dist=Math.hypot(dx,dy);
+        let force = currentLevel===3 ? dist*(selectedObject.mass*0.035) : dist*1.2;
+        if(currentLevel===3 && Math.abs(force/selectedObject.mass - 2.5) > 0.4) { inputStart.active = false; selectedObject = null; triggerFail("Aceleración incorrecta. ¡Calibra de nuevo!"); return; }
+        selectedObject.vx = dx/(currentLevel===3?selectedObject.mass*0.05:3); selectedObject.vy = dy/(currentLevel===3?selectedObject.mass*0.05:3);
+    }
+    inputStart.active = false; selectedObject = null;
+}
+
+window.addEventListener('mousedown', start); window.addEventListener('mousemove', move); window.addEventListener('mouseup', end);
+window.addEventListener('touchstart', e => { if(subStep==="PLAYING") e.preventDefault(); start(e); }, {passive: false});
+window.addEventListener('touchmove', e => { if(subStep==="PLAYING") e.preventDefault(); move(e); }, {passive: false});
+window.addEventListener('touchend', e => { if(subStep==="PLAYING") e.preventDefault(); end(e); }, {passive: false});
+window.onresize = resize; resize(); initLevel(1); draw();
+</script>
+</body>
+</html>
